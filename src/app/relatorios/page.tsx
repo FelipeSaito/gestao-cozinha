@@ -669,14 +669,46 @@ function ComparacaoFaturamento({ registros, saidas }: { registros: RegistroPrevi
   );
 }
 
+type VisaoFinanceira = "mensal" | "anual" | "personalizado";
+const MESES_FINANCEIROS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+
+function intervaloMesFinanceiro(mes: string) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes) || Number(mes.slice(0, 4)) < 2020) return null;
+  const ultimoDia = new Date(`${mes}-01T12:00:00Z`);
+  ultimoDia.setUTCMonth(ultimoDia.getUTCMonth() + 1, 0);
+  return { inicio: `${mes}-01`, fim: ultimoDia.toISOString().slice(0, 10) };
+}
+
+/** Sem registro não significa zero; previsões nunca compõem vendas calculadas. */
+function resumirPeriodoFinanceiro(
+  linhas: Linha[],
+  registros: ReturnType<typeof agruparFaturamento>["registros"],
+  saidas: Saidas,
+  retornos: Retornos,
+  hoje: string,
+) {
+  const vendas = registros.filter(item => item.baseCalculo === "fechamento" && item.centavos !== null);
+  const previsoes = registros.filter(item => item.baseCalculo === "previsao" && item.centavos !== null);
+  const invalidos = new Set(registros.filter(item => item.centavos === null).map(item => item.chave));
+  for (const linha of linhas) {
+    if (retornos[linha.chave] && !saidas[linha.chave]) invalidos.add(linha.chave);
+  }
+  const pendentes = linhas.filter(linha => linha.data <= hoje && !retornos[linha.chave]).length;
+  const semSaida = linhas.filter(linha => linha.data <= hoje && !saidas[linha.chave]).length;
+  const centavos = vendas.length ? vendas.reduce((total, item) => total + (item.centavos ?? 0), 0) : null;
+  const previstosCentavos = previsoes.length ? previsoes.reduce((total, item) => total + (item.centavos ?? 0), 0) : null;
+  const parcial = pendentes > 0 || semSaida > 0 || invalidos.size > 0;
+  return { centavos, previstosCentavos, pendentes, semSaida, invalidos: invalidos.size,
+    fechadas: vendas.length, registros: linhas.length, parcial,
+    situacao: linhas.length === 0 ? "Sem registros" : parcial ? "Total parcial" : vendas.length ? "Sem pendências nos registros" : "Somente previsão" };
+}
+
 function RelatoriosConteudo() {
   const { usuario } = useAuth();
 
-  const [fim, setFim] =
-    useState(hojeBrasil);
-
-  const [inicio, setInicio] =
-    useState(() => `${hojeBrasil().slice(0, 4)}-01-01`);
+  const [visaoFinanceira, setVisaoFinanceira] = useState<VisaoFinanceira>("mensal");
+  const [fim, setFim] = useState(() => intervaloMesFinanceiro(hojeBrasil().slice(0, 7))!.fim);
+  const [inicio, setInicio] = useState(() => `${hojeBrasil().slice(0, 7)}-01`);
 
   const [feiraId, setFeiraId] =
     useState("");
@@ -1435,6 +1467,20 @@ function RelatoriosConteudo() {
     linhas, planos, saidas, retornos, producoes, inicio, fim,
   ), [linhas, planos, saidas, retornos, producoes, inicio, fim]);
   const faturamento = useMemo(() => agruparFaturamento(linhas, saidas, retornos), [linhas, saidas, retornos]);
+  const hojeFinanceiro = hojeBrasil();
+  const resumoPeriodo = useMemo(() => resumirPeriodoFinanceiro(linhas, faturamento.registros, saidas, retornos, hojeFinanceiro),
+    [linhas, faturamento, saidas, retornos, hojeFinanceiro]);
+  const mesesDoAno = useMemo(() => {
+    const ano = inicio.slice(0, 4);
+    return MESES_FINANCEIROS.map((nome, indice) => {
+      const mes = `${ano}-${String(indice + 1).padStart(2, "0")}`;
+      return { mes, nome, ...resumirPeriodoFinanceiro(
+        linhas.filter(linha => linha.data.startsWith(`${mes}-`)),
+        faturamento.registros.filter(item => item.data.startsWith(`${mes}-`)),
+        saidas, retornos, hojeFinanceiro,
+      ) };
+    });
+  }, [inicio, linhas, faturamento, saidas, retornos, hojeFinanceiro]);
 
   const resumoValores = useMemo(() => {
     const somar = (base: "fechamento" | "previsao", tipo?: TipoLocalFaturamento) => {
@@ -1471,18 +1517,35 @@ function RelatoriosConteudo() {
   ].filter(ano => /^\d{4}$/.test(ano) && Number(ano) >= 2020)))
     .sort((a, b) => Number(b) - Number(a));
 
-  function escolherAno(ano: string) {
-    if (!/^\d{4}$/.test(ano) || Number(ano) < 2020) return;
-    const hoje = hojeBrasil();
-    setInicio(`${ano}-01-01`);
-    setFim(ano === hoje.slice(0, 4) ? hoje : `${ano}-12-31`);
+  function escolherMes(mes: string) {
+    const intervalo = intervaloMesFinanceiro(mes);
+    if (!intervalo) return;
+    setVisaoFinanceira("mensal");
+    setInicio(intervalo.inicio);
+    setFim(intervalo.fim);
     setDetalheAberto(null);
+  }
+
+  function abrirAno(ano: string) {
+    if (!/^\d{4}$/.test(ano) || Number(ano) < 2020) return;
+    setVisaoFinanceira("anual");
+    setInicio(`${ano}-01-01`);
+    setFim(`${ano}-12-31`);
+    setDetalheAberto(null);
+  }
+
+  function escolherAno(ano: string) {
+    if (visaoFinanceira === "anual") abrirAno(ano);
+    else escolherMes(`${ano}-${inicio.slice(5, 7) || hojeBrasil().slice(5, 7)}`);
   }
 
   function escolherPeriodo(dias: number | "mes") {
     const hoje = hojeBrasil();
+    if (dias === "mes") { escolherMes(hoje.slice(0, 7)); return; }
+    setVisaoFinanceira("personalizado");
     setFim(hoje);
-    setInicio(dias === "mes" ? `${hoje.slice(0, 7)}-01` : diasAtras(hoje, dias - 1));
+    setInicio(diasAtras(hoje, dias - 1));
+    setDetalheAberto(null);
   }
 
   function baixarCsv(
@@ -1804,6 +1867,16 @@ function RelatoriosConteudo() {
               </div>
             </section>
 
+            <nav className={styles.quickFilters} aria-label="Visão do faturamento">
+              <button type="button" aria-pressed={visaoFinanceira === "mensal"}
+                style={visaoFinanceira === "mensal" ? { background: "#234367", color: "#fff", borderColor: "#234367" } : undefined}
+                onClick={() => escolherMes(inicio.slice(0, 7) || hojeBrasil().slice(0, 7))}>Mensal</button>
+              <button type="button" aria-pressed={visaoFinanceira === "anual"}
+                style={visaoFinanceira === "anual" ? { background: "#234367", color: "#fff", borderColor: "#234367" } : undefined}
+                onClick={() => abrirAno(inicio.slice(0, 4) || String(anoAtual))}>Anual</button>
+              <span role="status">{visaoFinanceira === "mensal" ? `Visão mensal · ${MESES_FINANCEIROS[Number(inicio.slice(5, 7)) - 1]} de ${inicio.slice(0, 4)}` : visaoFinanceira === "anual" ? `Visão anual · ${inicio.slice(0, 4)}` : "Período personalizado"}</span>
+            </nav>
+
             <section
               className={styles.panel}
               aria-labelledby="filtros-feiras"
@@ -1842,24 +1915,11 @@ function RelatoriosConteudo() {
                   </select>
                 </label>
 
-                <label>
+                {visaoFinanceira !== "anual" && <label>
                   Consultar mês
-                  <input
-                    type="month"
-                    value={inicio.slice(0, 7)}
-                    onChange={(evento) => {
-                      const selecionado = evento.target.value;
-                      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(selecionado)) return;
-                      const ano = Number(selecionado.slice(0, 4));
-                      if (ano < 2020) return;
-                      const ultimoDia = new Date(`${selecionado}-01T12:00:00Z`);
-                      ultimoDia.setUTCMonth(ultimoDia.getUTCMonth() + 1, 0);
-                      setInicio(`${selecionado}-01`);
-                      setFim(ultimoDia.toISOString().slice(0, 10));
-                    }}
-                    min="2020-01"
-                  />
-                </label>
+                  <input type="month" value={inicio.slice(0, 7)} min="2020-01"
+                    onChange={evento => escolherMes(evento.target.value)} />
+                </label>}
 
                 <label>
                   De
@@ -1870,10 +1930,7 @@ function RelatoriosConteudo() {
                     onChange={(
                       evento,
                     ) =>
-                      setInicio(
-                        evento.target
-                          .value,
-                      )
+                      { setVisaoFinanceira("personalizado"); setInicio(evento.target.value); setDetalheAberto(null); }
                     }
                   />
                 </label>
@@ -1887,10 +1944,7 @@ function RelatoriosConteudo() {
                     onChange={(
                       evento,
                     ) =>
-                      setFim(
-                        evento.target
-                          .value,
-                      )
+                      { setVisaoFinanceira("personalizado"); setFim(evento.target.value); setDetalheAberto(null); }
                     }
                   />
                 </label>
@@ -1933,7 +1987,7 @@ function RelatoriosConteudo() {
                 <button type="button" onClick={() => escolherPeriodo(7)}>Últimos 7 dias</button>
                 <button type="button" onClick={() => escolherPeriodo(30)}>Últimos 30 dias</button>
                 <button type="button" onClick={() => escolherPeriodo("mes")}>Este mês</button>
-                <button type="button" onClick={() => escolherAno(String(anoAtual))}>Este ano</button>
+                <button type="button" onClick={() => abrirAno(String(anoAtual))}>Este ano</button>
                 <span>{inicio && fim ? `${inicio.split("-").reverse().join("/")} a ${fim.split("-").reverse().join("/")}` : "Selecione as datas"}</span>
               </div>
 
@@ -1961,6 +2015,50 @@ function RelatoriosConteudo() {
               </div>
             ) : (
               <>
+                <section className={styles.panel} aria-labelledby="resumo-periodo-financeiro">
+                  <div className={styles.heading}>
+                    <div><h2 id="resumo-periodo-financeiro">{visaoFinanceira === "anual" ? `Faturamento anual · ${inicio.slice(0, 4)}` : visaoFinanceira === "mensal" ? `${MESES_FINANCEIROS[Number(inicio.slice(5, 7)) - 1]} de ${inicio.slice(0, 4)}` : "Faturamento do período"}</h2>
+                      <p>{resumoPeriodo.situacao}. Valores respeitam o período e a feira ou evento selecionados.</p></div>
+                  </div>
+                  <div className={styles.massSummary}>
+                    <div><span>Vendas calculadas{resumoPeriodo.parcial ? " · total parcial" : ""}</span>
+                      <strong>{resumoPeriodo.centavos === null ? "—" : formatarFaturamento(resumoPeriodo.centavos)}</strong>
+                      <small>{resumoPeriodo.fechadas} fechamentos com cálculo válido</small></div>
+                    <div><span>Previsão separada</span>
+                      <strong>{resumoPeriodo.previstosCentavos === null ? "—" : formatarFaturamento(resumoPeriodo.previstosCentavos)}</strong>
+                      <small>Saídas sem fechamento; não compõem as vendas calculadas</small></div>
+                    <div><span>Fechamentos pendentes</span><strong>{resumoPeriodo.pendentes}</strong>
+                      <small>{resumoPeriodo.semSaida} registros também sem saída conferida · {resumoPeriodo.invalidos} sem cálculo válido</small></div>
+                  </div>
+                  <p className={styles.note}>{resumoPeriodo.parcial ? "Total parcial: existem registros até hoje sem saída, sem fechamento ou com cálculo inválido." : "Sem registros é diferente de uma venda confirmada de R$ 0,00."}
+                    {" "}As pendências são apuradas nas feiras com algum registro no sistema até hoje. Feiras sem nenhum registro não são detectadas automaticamente. Datas futuras não são contadas como pendentes. Estoque e sobras mantêm seus saldos reais.</p>
+                </section>
+
+                {visaoFinanceira === "anual" && <section className={styles.panel} aria-labelledby="faturamento-meses">
+                  <div className={styles.heading}><div><h2 id="faturamento-meses">Janeiro a dezembro · {inicio.slice(0, 4)}</h2>
+                    <p>O total anual soma as vendas calculadas dos meses. Previsões ficam em uma série separada.</p></div></div>
+                  <GraficoBarras dados={mesesDoAno.map(mes => ({ id: mes.mes, nome: mes.nome, valores: {
+                    vendas: mes.centavos === null ? null : mes.centavos / 100,
+                    previsao: mes.previstosCentavos === null ? null : mes.previstosCentavos / 100,
+                  } }))} series={SERIES_FATURAMENTO} moeda vazio="Nenhum valor calculável para este ano." />
+                  <div className={styles.tableScroll} tabIndex={0} role="region" aria-label="Faturamento e pendências por mês">
+                    <table className={styles.chartTable}>
+                      <thead><tr><th scope="col">Mês</th><th scope="col">Vendas calculadas</th><th scope="col">Previsão separada</th><th scope="col">Fechamentos válidos</th><th scope="col">Pendentes</th><th scope="col">Situação</th></tr></thead>
+                      <tbody>{mesesDoAno.map(mes => <tr key={mes.mes}>
+                        <th scope="row"><button type="button" onClick={() => escolherMes(mes.mes)} style={{ minHeight: 44, padding: "8px 12px", border: "1px solid var(--color-border, #d8e2ee)", borderRadius: 8, background: "var(--color-surface, #fff)", color: "var(--color-primary, #234367)", font: "inherit", cursor: "pointer" }} aria-label={`Consultar ${mes.nome} de ${inicio.slice(0, 4)}`}>{mes.nome}</button></th>
+                        <td>{mes.centavos === null ? "—" : formatarFaturamento(mes.centavos)}</td>
+                        <td>{mes.previstosCentavos === null ? "—" : formatarFaturamento(mes.previstosCentavos)}</td>
+                        <td>{mes.fechadas}</td><td>{mes.pendentes}</td><td>{mes.situacao}{mes.invalidos > 0 ? ` · ${mes.invalidos} sem cálculo` : ""}</td>
+                      </tr>)}</tbody>
+                      <tfoot><tr><th scope="row">Total do ano{resumoPeriodo.parcial ? " · parcial" : ""}</th>
+                        <td>{resumoPeriodo.centavos === null ? "—" : formatarFaturamento(resumoPeriodo.centavos)}</td>
+                        <td>{resumoPeriodo.previstosCentavos === null ? "—" : formatarFaturamento(resumoPeriodo.previstosCentavos)}</td>
+                        <td>{resumoPeriodo.fechadas}</td><td>{resumoPeriodo.pendentes}</td><td>{resumoPeriodo.situacao}</td></tr></tfoot>
+                    </table>
+                  </div>
+                  <p className={styles.note}>Clique em um mês para abrir os detalhes. “—” significa ausência de valor calculável; não representa zero. A data considerada é a data da feira.</p>
+                </section>}
+
                 <section className={styles.panel} aria-labelledby="resumo-faturamento">
                   <div className={styles.heading}>
                     <div><h2 id="resumo-faturamento">Faturamento · feiras e eventos</h2>
@@ -1978,10 +2076,10 @@ function RelatoriosConteudo() {
                       <span>Eventos: {resumoValores.eventos.centavos === null ? "—" : formatarFaturamento(resumoValores.eventos.centavos)}</span></div>
                   </div>
                   <p className={styles.note}>Saídas calculadas: {faturamento.calculadas} de {faturamento.saidas}. Liberdade está classificada como evento. Os totais respeitam o período e o local selecionados; “—” indica que não há uma saída calculável nessa categoria.</p>
-                  <p className={styles.note}>{faturamento.semCalculo > 0
-                    ? "Total parcial: há saídas ou fechamentos com dados inválidos. Esses registros não são tratados como zero."
-                    : faturamento.saidas === 0 ? "Confirme a saída de uma feira para preencher os gráficos automaticamente."
-                    : "Todas as saídas conferidas deste filtro foram calculadas."}
+                  <p className={styles.note}>{resumoPeriodo.parcial
+                    ? "Total parcial: há registros sem saída, sem fechamento ou com cálculo inválido."
+                    : faturamento.saidas === 0 ? "Nenhuma saída conferida neste filtro."
+                    : "Vendas e previsões estão separadas; confira as pendências no resumo do período."}
                     {" "}Feiras sem saída conferida não entram na soma. Preços por feira e data: o reajuste vale a partir de 10/11/2026; datas anteriores mantêm os preços antigos. Os cards separam as vendas calculadas das previsões. Nos gráficos, verde representa vendas calculadas e laranja representa previsões, em séries separadas. O cálculo desconta sobras, cortesias e perdas informadas no fechamento. Registros antigos sem os novos campos consideram zero. Não inclui descontos monetários e não representa caixa conferido nem lucro. Descartes e doações das sobras após o fechamento não são vendas.</p>
                 </section>
 
