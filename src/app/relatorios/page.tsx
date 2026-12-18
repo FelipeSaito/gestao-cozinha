@@ -676,7 +676,7 @@ function RelatoriosConteudo() {
     useState(hojeBrasil);
 
   const [inicio, setInicio] =
-    useState(() => `${hojeBrasil().slice(0, 7)}-01`);
+    useState(() => `${hojeBrasil().slice(0, 4)}-01-01`);
 
   const [feiraId, setFeiraId] =
     useState("");
@@ -1459,6 +1459,26 @@ function RelatoriosConteudo() {
         item.centavos === null ? "Dados inválidos na saída ou no fechamento" : item.baseCalculo === "fechamento" ? "Vendas calculadas pelo fechamento" : "Previsão pela saída"]));
   }
 
+  const anoAtual = Number(hojeBrasil().slice(0, 4));
+  const anoDoPeriodo = inicio && fim && inicio.slice(0, 4) === fim.slice(0, 4)
+    ? inicio.slice(0, 4) : "";
+  const anosConsulta = Array.from(new Set([
+    ...Array.from({ length: Math.max(1, anoAtual - 2020 + 2) }, (_, indice) => String(2020 + indice)),
+    ...Object.keys(planos).map(chave => chave.slice(0, 4)),
+    ...Object.keys(saidas).map(chave => chave.slice(0, 4)),
+    ...Object.keys(retornos).map(chave => chave.slice(0, 4)),
+    inicio.slice(0, 4), fim.slice(0, 4),
+  ].filter(ano => /^\d{4}$/.test(ano) && Number(ano) >= 2020)))
+    .sort((a, b) => Number(b) - Number(a));
+
+  function escolherAno(ano: string) {
+    if (!/^\d{4}$/.test(ano) || Number(ano) < 2020) return;
+    const hoje = hojeBrasil();
+    setInicio(`${ano}-01-01`);
+    setFim(ano === hoje.slice(0, 4) ? hoje : `${ano}-12-31`);
+    setDetalheAberto(null);
+  }
+
   function escolherPeriodo(dias: number | "mes") {
     const hoje = hojeBrasil();
     setFim(hoje);
@@ -1815,6 +1835,14 @@ function RelatoriosConteudo() {
                 }
               >
                 <label>
+                  Consultar ano
+                  <select value={anoDoPeriodo} onChange={evento => escolherAno(evento.target.value)}>
+                    <option value="" disabled>Período entre anos</option>
+                    {anosConsulta.map(ano => <option key={ano} value={ano}>{ano}{Number(ano) === anoAtual ? " · Ano atual" : Number(ano) < anoAtual ? " · Histórico" : " · Próximo ano"}</option>)}
+                  </select>
+                </label>
+
+                <label>
                   Consultar mês
                   <input
                     type="month"
@@ -1905,8 +1933,14 @@ function RelatoriosConteudo() {
                 <button type="button" onClick={() => escolherPeriodo(7)}>Últimos 7 dias</button>
                 <button type="button" onClick={() => escolherPeriodo(30)}>Últimos 30 dias</button>
                 <button type="button" onClick={() => escolherPeriodo("mes")}>Este mês</button>
+                <button type="button" onClick={() => escolherAno(String(anoAtual))}>Este ano</button>
                 <span>{inicio && fim ? `${inicio.split("-").reverse().join("/")} a ${fim.split("-").reverse().join("/")}` : "Selecione as datas"}</span>
               </div>
+
+              <p className={styles.note}>
+                {anoDoPeriodo ? `Registros de ${anoDoPeriodo} dentro do período selecionado.` : "Consulta personalizada entre anos."}
+                {" "}Anos anteriores continuam no histórico. Estoque e saldos de sobras mantêm os valores reais.
+              </p>
 
               {periodoInvalido && (
                 <p

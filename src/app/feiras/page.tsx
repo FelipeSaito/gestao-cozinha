@@ -5,7 +5,13 @@ import { useRouter } from "next/navigation";
 import { collection, onSnapshot } from "firebase/firestore";
 import { firebaseClient } from "@/lib/firebase";
 import {
+  Archive,
+  ArrowUpRight,
+  Boxes,
   CalendarDays,
+  ChevronDown,
+  History,
+  SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
   MapPin,
@@ -66,6 +72,7 @@ import { baixasFechamentoValidas } from "@/lib/faturamento-feira";
 import { nomeSabor } from "@/lib/nomesSabores";
 
 import styles from "./page.module.css";
+import sobrasStyles from "./sobras.module.css";
 import { BaixaSobras } from "@/components/feiras/BaixaSobras";
 
 interface FeiraProgramada {
@@ -1284,6 +1291,23 @@ export default function FeirasPage() {
     setFeiraAberta(null);
   }
 
+  function selecionarAnoFeiras(ano: string) {
+    if (!/^\d{4}$/.test(ano) || Number(ano) < 2020) return;
+    const hoje = dataLocalISO(new Date());
+    const proximaData = ano === hoje.slice(0, 4) ? hoje : `${ano}-01-01`;
+    setDataSelecionada(proximaData);
+    setMesVisivel(new Date(Number(ano), Number(proximaData.slice(5, 7)) - 1, 1));
+    setCalendarioAberto(false);
+    setSaidaAberta(null);
+    setRetornoAberto(null);
+    setReaproveitamentoAberto(null);
+    setFeiraAberta(null);
+    setDetalhesAbertos(null);
+    setAtalhoSobras(null);
+    setMostrarSobrasAntigas(false);
+    setAvisoSobras("");
+  }
+
   function mudarMes(diferenca: number) {
     setMesVisivel((atual) => new Date(
       atual.getFullYear(), atual.getMonth() + diferenca, 1,
@@ -1315,6 +1339,15 @@ export default function FeirasPage() {
   const diasNoMes = new Date(anoVisivel, mesIndice + 1, 0).getDate();
   const deslocamento = new Date(anoVisivel, mesIndice, 1).getDay();
   const hojeISO = dataLocalISO(new Date());
+  const anoAtualFeiras = Number(hojeISO.slice(0, 4));
+  const anosFeiras = Array.from(new Set([
+    ...Array.from({ length: Math.max(1, anoAtualFeiras - 2020 + 2) }, (_, indice) => String(2020 + indice)),
+    ...Object.keys(planejamentos).map(chave => chave.slice(0, 4)),
+    ...Object.keys(saidas).map(chave => chave.slice(0, 4)),
+    ...Object.keys(retornos).map(chave => chave.slice(0, 4)),
+    dataSelecionada.slice(0, 4),
+  ].filter(ano => /^\d{4}$/.test(ano) && Number(ano) >= 2020)))
+    .sort((a, b) => Number(b) - Number(a));
   const nomeMes = new Intl.DateTimeFormat("pt-BR", {
     month: "long", year: "numeric",
   }).format(mesVisivel);
@@ -1449,70 +1482,81 @@ export default function FeirasPage() {
             {erroFeirasCadastradas}
           </p>
         )}
-        <section style={{ padding: 14, border: "1px solid var(--color-border)", borderRadius: 10, background: "var(--color-surface)" }}>
-          <p>Planejamentos, produção, saídas, fechamentos e reaproveitamentos sincronizados. Cada lote mostra o saldo disponível antes de destinar a outra feira.</p>
-          {usuario.perfis.includes("dono") &&
-            Object.keys(usosLocais).some((chave) => !Object.prototype.hasOwnProperty.call(reaproveitamentos, chave)) && (
-              <Button type="button" variant="secondary" disabled={importandoUsos} onClick={importarUsos}>
-                {importandoUsos ? "Importando usos..." : "Importar reaproveitamentos antigos deste navegador"}
-              </Button>
-            )}
-          {usuario.perfis.includes("dono") &&
-            Object.keys(retornosLocais).some((chave) => !Object.prototype.hasOwnProperty.call(retornos, chave)) && (
-              <Button type="button" variant="secondary" disabled={importandoFechamentos} onClick={importarFechamentos}>
-                {importandoFechamentos ? "Importando fechamentos..." : "Importar fechamentos antigos deste navegador"}
-              </Button>
-            )}
-          {usuario.perfis.includes("dono") &&
-            Object.keys(planosLocais).some((chave) => !Object.prototype.hasOwnProperty.call(planejamentos, chave)) && (
-              <Button type="button" variant="secondary" disabled={importando} onClick={importarPlanos}>
-                {importando ? "Importando..." : "Importar planejamentos antigos deste navegador"}
-              </Button>
-            )}
-          {usuario.perfis.includes("dono") &&
-            Object.keys(saidasLocais).some((chave) => !Object.prototype.hasOwnProperty.call(saidas, chave)) && (
-              <Button type="button" variant="secondary" disabled={importandoSaidas} onClick={importarSaidas}>
-                {importandoSaidas ? "Importando saídas..." : "Importar saídas antigas deste navegador"}
-              </Button>
-            )}
-        </section>
         {!modoFuncionario && (!saldosSobrasProntos || sobrasDisponiveis.length > 0 || ultimaDataFechada !== "") && (
-          <details aria-labelledby="titulo-sobras" style={{ minWidth: 0, padding: 16, border: "1px solid var(--color-border)", borderRadius: "var(--radius-large)", background: "var(--color-surface)" }}>
-            <summary style={{ cursor: "pointer", minHeight: 44, alignContent: "center", overflowWrap: "anywhere" }}>
-              <strong id="titulo-sobras" style={{ fontSize: 18 }}>Sobras registradas de feiras anteriores</strong>
-              <span style={{ display: "inline-block", marginInlineStart: 8 }}>Disponíveis na lista: <strong>{saldosSobrasProntos ? totalExibido : "—"}</strong></span>
-            </summary>
-            <div style={{ display: "grid", gap: 12, minWidth: 0, marginTop: 12 }}>
-              <p style={{ color: "var(--color-text-secondary)" }}>Sobras do último dia com fechamento registrado até a data selecionada. Ao fechar uma feira de um dia mais recente, as anteriores ficam ocultas. O saldo desconta reaproveitamentos, descartes e doações. Lotes sem saldo são ocultados; o histórico permanece salvo.</p>
-              {!saldosSobrasProntos && <p role="status">{erroDescartes || "Atualizando o saldo de sobras..."}</p>}
+          <section aria-labelledby="titulo-sobras" className={sobrasStyles.panel}>
+            <header className={sobrasStyles.heading}>
+              <div className={sobrasStyles.titleRow}>
+                <span className={sobrasStyles.headingIcon}><Boxes size={23} aria-hidden="true" /></span>
+                <div>
+                  <p className={sobrasStyles.eyebrow}>CONTROLE DE SOBRAS</p>
+                  <h2 id="titulo-sobras">Sobras das feiras</h2>
+                </div>
+              </div>
+              <span className={sobrasStyles.status}>
+                <span className={saldosSobrasProntos ? sobrasStyles.dotReady : sobrasStyles.dotWaiting} />
+                {saldosSobrasProntos ? "Saldos atualizados" : "Atualizando saldos"}
+              </span>
+            </header>
+            <p className={sobrasStyles.description}>Consulte o saldo e escolha a próxima feira para receber os pastéis.</p>
+            <div className={sobrasStyles.metrics}>
+              <div className={sobrasStyles.metric}>
+                <span>Pastéis disponíveis na lista</span>
+                <strong>{saldosSobrasProntos ? totalExibido.toLocaleString("pt-BR") : "—"}</strong>
+                <small>{mostrarSobrasAntigas && podeOcultarSobrasAntigas ? "Todas as datas até a selecionada" : "Do último dia com fechamento"}</small>
+              </div>
+              <div className={sobrasStyles.metric}>
+                <span>Feiras com saldo na lista</span>
+                <strong>{saldosSobrasProntos ? sobrasExibidas.length : "—"}</strong>
+                <small>Somente lotes com saldo disponível</small>
+              </div>
+              <div className={sobrasStyles.metric}>
+                <span>Último fechamento</span>
+                <strong className={sobrasStyles.metricDate}>{saldosSobrasProntos && ultimaDataFechada ? ultimaDataFechada.split("-").reverse().join("/") : "—"}</strong>
+                <small>Até a data selecionada</small>
+              </div>
+            </div>
+            <div className={sobrasStyles.content}>
+              {!saldosSobrasProntos && <p role="status" className={sobrasStyles.notice}>{erroDescartes || "Atualizando o saldo de sobras…"}</p>}
               {podeOcultarSobrasAntigas && saldosSobrasProntos && (
-                <div style={{ display: "grid", gap: 10 }}>
-                  <p>{mostrarSobrasAntigas ? "Mostrando todas as datas até a selecionada." : ultimaDataFechada ? `Último dia com fechamento: ${ultimaDataFechada.split("-").reverse().join("/")}.` : "Nenhum fechamento registrado até a data selecionada."}</p>
+                <div className={sobrasStyles.historyBar}>
+                  <div>
+                    <History size={19} aria-hidden="true" />
+                    <span><strong>Histórico de sobras</strong><small>{gruposAntigos.length} feiras anteriores · {totalAntigo.toLocaleString("pt-BR")} pastéis com saldo</small></span>
+                  </div>
                   <Button type="button" variant="secondary" aria-pressed={mostrarSobrasAntigas}
                     onClick={() => {
                       setMostrarSobrasAntigas(atual => !atual);
                       setAtalhoSobras(null);
                       setAvisoSobras("");
                     }}>
-                    {mostrarSobrasAntigas ? "Mostrar somente o último dia fechado" : `Mostrar feiras mais antigas (${gruposAntigos.length})`}
+                    {mostrarSobrasAntigas ? "Voltar ao último fechamento" : "Consultar histórico"}
                   </Button>
-                  {!mostrarSobrasAntigas && gruposAntigos.length > 0 && <p role="status">{gruposAntigos.length} feira(s) mais antiga(s) ocultada(s), com {totalAntigo} pastéis. Total de todas as datas: {totalDisponivel}. Ocultar não descarta nem destina as sobras.</p>}
-                  {sobrasExibidas.length === 0 && <p>Nenhuma sobra disponível no último dia fechado. Use o botão acima para consultar as datas mais antigas.</p>}
+                </div>
+              )}
+              {saldosSobrasProntos && sobrasExibidas.length === 0 && (
+                <div className={sobrasStyles.empty}>
+                  <span className={sobrasStyles.emptyIcon}><Archive size={27} aria-hidden="true" /></span>
+                  <h3>Nenhuma sobra disponível</h3>
+                  <p>{mostrarSobrasAntigas && podeOcultarSobrasAntigas ? "Não há lotes com saldo nas datas consultadas." : "O último dia com fechamento não tem lotes com saldo disponível."}</p>
+                  {podeOcultarSobrasAntigas && !mostrarSobrasAntigas && gruposAntigos.length > 0 && <small>As sobras anteriores continuam em Consultar histórico.</small>}
                 </div>
               )}
               {avisoSobras && <p role="status">{avisoSobras}</p>}
-              <ul style={{ display: "grid", gap: 12, minWidth: 0, margin: 0, padding: 0, listStyle: "none" }}>
+              <ul className={sobrasStyles.cards}>
                 {sobrasExibidas.map((grupo) => {
                   const aberto = Boolean(sobrasDetalhadas[grupo.chave]);
                   const dataOrigem = grupo.data.split("-").reverse().join("/");
                   const detalhesId = `detalhes-sobras-${grupo.chave}`;
                   return (
-                    <li key={grupo.chave} style={{ display: "grid", gap: 12, minWidth: 0, padding: 14, border: "1px solid var(--color-border)", borderRadius: "var(--radius-medium)" }}>
-                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                        <div style={{ display: "grid", gap: 5, minWidth: 0, overflowWrap: "anywhere" }}>
-                          <strong>{grupo.feira} · {dataOrigem}</strong>
-                          <span>{grupo.disponivel} pastéis disponíveis</span>
+                    <li key={grupo.chave} className={sobrasStyles.fairCard}>
+                      <div className={sobrasStyles.cardHeading}>
+                        <div className={sobrasStyles.fairInfo}>
+                          <span className={sobrasStyles.fairDate}><CalendarDays size={14} aria-hidden="true" />{dataOrigem}</span>
+                          <h3>{grupo.feira}</h3>
                         </div>
+                        <span className={sobrasStyles.quantity}><strong>{grupo.disponivel}</strong> pastéis disponíveis</span>
+                      </div>
+                      <div className={sobrasStyles.cardActions}>
                         <Button type="button" variant="secondary" aria-expanded={aberto} aria-controls={detalhesId}
                           aria-label={`${aberto ? "Ocultar" : "Ver"} detalhes das sobras de ${grupo.feira} em ${dataOrigem}`}
                           onClick={() => setSobrasDetalhadas((atuais) => ({ ...atuais, [grupo.chave]: !atuais[grupo.chave] }))}>
@@ -1532,7 +1576,7 @@ export default function FeirasPage() {
                         )}
                       </div>
                       {podePlanejar && saldoSincronizado && (grupo.disponivel > 0 || atalhoSobras?.origem === grupo.chave) && (
-                        <Button type="button" variant="secondary" aria-expanded={atalhoSobras?.origem === grupo.chave}
+                        <Button type="button" variant="primary" aria-expanded={atalhoSobras?.origem === grupo.chave}
                           onClick={() => {
                             setAvisoSobras("");
                             setReaproveitamentoAberto(null);
@@ -1540,10 +1584,11 @@ export default function FeirasPage() {
                               ? null : { origem: grupo.chave, data: dataSelecionada, destinoId: "" });
                           }}>
                           {atalhoSobras?.origem === grupo.chave ? "Fechar destino" : "Destinar sobras"}
+                          <ArrowUpRight size={16} aria-hidden="true" />
                         </Button>
                       )}
                       {saldoSincronizado && podePlanejar && atalhoSobras?.origem === grupo.chave && (
-                        <div style={{ display: "grid", minWidth: 0, gap: 10 }}>
+                        <div className={sobrasStyles.destination}>
                           <label style={{ display: "grid", gap: 5 }}>
                             Data de destino
                             <input type="date" value={atalhoSobras.data}
@@ -1575,8 +1620,49 @@ export default function FeirasPage() {
                   );
                 })}
               </ul>
+              <p className={sobrasStyles.note}>O saldo desconta destinações, descartes e doações. Consultar ou ocultar o histórico não altera os registros.</p>
+              {podeOcultarSobrasAntigas && saldosSobrasProntos && mostrarSobrasAntigas && <p className={sobrasStyles.note}>Saldo de todas as datas consultadas: {totalDisponivel.toLocaleString("pt-BR")} pastéis.</p>}
             </div>
-          </details>
+          </section>
+        )}
+        {usuario.perfis.includes("dono") && (
+        <details className={sobrasStyles.advanced}>
+          <summary className={sobrasStyles.advancedSummary}>
+            <SlidersHorizontal size={18} aria-hidden="true" />
+            <span>Opções avançadas<small>Importar registros antigos deste navegador</small></span>
+            <ChevronDown size={18} className={sobrasStyles.chevron} aria-hidden="true" />
+          </summary>
+          <div className={sobrasStyles.advancedContent}>
+          <p>Use estas opções para recuperar registros antigos que ainda estão salvos neste navegador.</p>
+          <div className={sobrasStyles.importActions}>
+          {usuario.perfis.includes("dono") &&
+            Object.keys(usosLocais).some((chave) => !Object.prototype.hasOwnProperty.call(reaproveitamentos, chave)) && (
+              <Button type="button" variant="secondary" disabled={importandoUsos} onClick={importarUsos}>
+                {importandoUsos ? "Importando usos..." : "Importar reaproveitamentos antigos deste navegador"}
+              </Button>
+            )}
+          {usuario.perfis.includes("dono") &&
+            Object.keys(retornosLocais).some((chave) => !Object.prototype.hasOwnProperty.call(retornos, chave)) && (
+              <Button type="button" variant="secondary" disabled={importandoFechamentos} onClick={importarFechamentos}>
+                {importandoFechamentos ? "Importando fechamentos..." : "Importar fechamentos antigos deste navegador"}
+              </Button>
+            )}
+          {usuario.perfis.includes("dono") &&
+            Object.keys(planosLocais).some((chave) => !Object.prototype.hasOwnProperty.call(planejamentos, chave)) && (
+              <Button type="button" variant="secondary" disabled={importando} onClick={importarPlanos}>
+                {importando ? "Importando..." : "Importar planejamentos antigos deste navegador"}
+              </Button>
+            )}
+          {usuario.perfis.includes("dono") &&
+            Object.keys(saidasLocais).some((chave) => !Object.prototype.hasOwnProperty.call(saidas, chave)) && (
+              <Button type="button" variant="secondary" disabled={importandoSaidas} onClick={importarSaidas}>
+                {importandoSaidas ? "Importando saídas..." : "Importar saídas antigas deste navegador"}
+              </Button>
+            )}
+          </div>
+          <p className={sobrasStyles.note}>Se não aparecer nenhum botão, não há registros locais pendentes de importação.</p>
+          </div>
+        </details>
         )}
         <section className={styles.intro} style={{ alignItems: "flex-start" }}>
           <div>
@@ -1592,6 +1678,13 @@ export default function FeirasPage() {
             aria-label="Data da feira"
             style={{ minWidth: 0, width: "min(100%, 330px)", alignSelf: "flex-start" }}
           >
+            <label style={{ display: "grid", gap: 8, fontWeight: 600 }}>
+              Ano das feiras
+              <select value={dataSelecionada.slice(0, 4)} onChange={evento => selecionarAnoFeiras(evento.target.value)}
+                style={{ width: "100%", minWidth: 0, minHeight: 46, padding: "10px 12px", border: "1px solid var(--color-border, #d8e2ee)", borderRadius: 10, background: "var(--color-surface, white)", color: "var(--color-text-primary, #17243a)", font: "inherit" }}>
+                {anosFeiras.map(ano => <option key={ano} value={ano}>{ano}{Number(ano) === anoAtualFeiras ? " · Ano atual" : Number(ano) < anoAtualFeiras ? " · Histórico" : " · Próximo ano"}</option>)}
+              </select>
+            </label>
             <span style={{ display: "block", fontWeight: 600, marginBottom: 8 }}>{modoFuncionario ? "Consultar outra data" : "Data da feira"}</span>
             <button
               type="button"

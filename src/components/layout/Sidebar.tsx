@@ -49,12 +49,15 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    id: "estoque", label: "Estoque",
+    id: "feiras", label: "Feiras",
     items: [
-      { label: "Estoque principal", href: "/estoque-principal", icon: Package },
-      { label: "Estoque da cozinha", href: "/estoque-cozinha", icon: Utensils },
-      { label: "Transferências", href: "/transferencias", icon: ArrowLeftRight },
-      { label: "Bar", href: "/bar", icon: Wine },
+      { label: "Feiras", href: "/feiras", icon: MapPinned },
+    ],
+  },
+  {
+    id: "relatorios", label: "Relatórios",
+    items: [
+      { label: "Relatórios", href: "/relatorios", icon: BarChart3 },
     ],
   },
   {
@@ -65,16 +68,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "feiras", label: "Feiras",
+    id: "administracao", label: "Administração",
     items: [
-      { label: "Feiras", href: "/feiras", icon: MapPinned },
-    ],
-  },
-  {
-    id: "gestao", label: "Gestão",
-    items: [
+      { label: "Estoque principal", href: "/estoque-principal", icon: Package },
+      { label: "Estoque da cozinha", href: "/estoque-cozinha", icon: Utensils },
+      { label: "Transferências", href: "/transferencias", icon: ArrowLeftRight },
+      { label: "Bar", href: "/bar", icon: Wine },
       { label: "Fornecedores", href: "/fornecedores", icon: Truck },
-      { label: "Relatórios", href: "/relatorios", icon: BarChart3 },
       { label: "Equipe", href: "/equipe", icon: UsersRound },
     ],
   },
@@ -223,8 +223,8 @@ export function Sidebar({
             pathname === item.href || pathname.startsWith(`${item.href}/`),
           );
 
-          // Uma seção com apenas uma opção vira um atalho direto.
-          if (grupo.items.length === 1) {
+          // Administração permanece recolhível mesmo com apenas uma opção permitida.
+          if (grupo.items.length === 1 && grupo.id !== "administracao") {
             const item = grupo.items[0];
             const Icon = item.icon;
             return (

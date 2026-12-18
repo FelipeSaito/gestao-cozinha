@@ -9,10 +9,8 @@ import {
   Search,
   Soup,
   UserRound,
-  Wheat,
 } from "lucide-react";
 import type {
-  Production,
   ProductionStatus,
 } from "@/types";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -25,10 +23,7 @@ import {
   NewProductionModal,
   type NewProductionPayload,
 } from "@/components/producao/NewProductionModal";
-import {
-  MassProductionPlanner,
-  type MassProductionPlannerPayload,
-} from "@/components/producao/MassProductionPlanner";
+import { RecebimentoMassa } from "@/components/producao/RecebimentoMassa";
 import {
   ConclusaoMassaModal,
   type ConclusaoMassaPayload,
@@ -84,17 +79,6 @@ function inicioDaSemanaBrasil(): string {
   const diasDesdeSegunda = (hoje.getUTCDay() + 6) % 7;
   hoje.setUTCDate(hoje.getUTCDate() - diasDesdeSegunda);
   return hoje.toISOString().slice(0, 10);
-}
-function criarId(prefixo: string) {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return `${prefixo}-${crypto.randomUUID()}`;
-  }
-  return `${prefixo}-${Date.now()}-${Math.random()
-    .toString(16)
-    .slice(2)}`;
 }
 const NOMES_ETAPAS_MASSA: Record<
   NonNullable<OrdemRemota["etapaMassa"]>,
@@ -158,10 +142,6 @@ export default function ProducaoPage() {
     modalAberto,
     setModalAberto,
   ] = useState(false);
-  const [
-    planejadorMassaAberto,
-    setPlanejadorMassaAberto,
-  ] = useState(false);
   const [feedback, setFeedback] =
     useState<string | null>(null);
   const listaVisivel = useMemo(() => lista.filter((producao) =>
@@ -223,17 +203,7 @@ export default function ProducaoPage() {
     setFeedback(null);
     setErroOrdens(null);
     operacao.current = null;
-    setPlanejadorMassaAberto(false);
     setModalAberto(true);
-  }
-  function alternarPlanejadorMassa() {
-    setFeedback(null);
-    setErroOrdens(null);
-    operacao.current = null;
-    setModalAberto(false);
-    setPlanejadorMassaAberto(
-      (aberto) => !aberto,
-    );
   }
   async function registrarProducao(payload: NewProductionPayload) {
     if (envioEmAndamento.current) return;
@@ -253,80 +223,6 @@ export default function ProducaoPage() {
       setFeedback(`Produção de ${payload.prato} registrada. Ela está aguardando o início do preparo.`);
     } catch (falha) {
       setErroOrdens(falha instanceof Error ? falha.message : "Não foi possível registrar a produção.");
-    } finally {
-      envioEmAndamento.current = false;
-      setSalvando(false);
-    }
-  }
-  async function registrarProducaoMassa(payload: MassProductionPlannerPayload) {
-    if (envioEmAndamento.current) return;
-    envioEmAndamento.current = true;
-    setSalvando(true);
-    setErroOrdens(null);
-    const insumos: Production["insumos"] = [
-        {
-          id: criarId("insumo"),
-          nome: "Farinha",
-          quantidade:
-            payload.totais.farinhaKg,
-          unidade: "kg",
-        },
-        {
-          id: criarId("insumo"),
-          nome: "Ajinomoto",
-          quantidade:
-            payload.totais.ajinomotoG,
-          unidade: "g",
-        },
-        {
-          id: criarId("insumo"),
-          nome: "Sal",
-          quantidade:
-            payload.totais.salG,
-          unidade: "g",
-        },
-        {
-          id: criarId("insumo"),
-          nome: "Óleo",
-          quantidade:
-            payload.totais.oleoMl,
-          unidade: "ml",
-        },
-        {
-          id: criarId("insumo"),
-          nome: "Pinga",
-          quantidade:
-            payload.totais.pingaMl,
-          unidade: "ml",
-        },
-        {
-          id: criarId("insumo"),
-          nome: "Água",
-          quantidade:
-            payload.totais.aguaMl,
-          unidade: "ml",
-        },
-        {
-          id: criarId("insumo"),
-          nome: "Claras de ovo",
-          quantidade:
-            payload.totais.clarasOvo,
-          unidade: "unidades",
-        },
-      ];
-    try {
-      operacao.current ??= crypto.randomUUID();
-      const nova = await criarOrdem(operacao.current, {
-        prato: "Massa de pastel", categoria: "Massas",
-        quantidade: payload.quantidadeDesejadaKg, unidade: "kg", insumos,
-      });
-      setLista((atual) => [nova, ...atual.filter((item) => item.id !== nova.id)]);
-      operacao.current = null;
-      setPlanejadorMassaAberto(false);
-      limparFiltros();
-      setFeedback(`Produção de ${payload.quantidadeDesejadaKg} kg de massa registrada com ${payload.totais.quantidadeBateladas} bateladas.`);
-    } catch (falha) {
-      setErroOrdens(falha instanceof Error ? falha.message : "Não foi possível registrar a massa.");
     } finally {
       envioEmAndamento.current = false;
       setSalvando(false);
@@ -467,21 +363,6 @@ export default function ProducaoPage() {
     <>
       <Button
         type="button"
-        variant="secondary"
-        leftIcon={
-          <Wheat size={18} />
-        }
-        onClick={
-          alternarPlanejadorMassa
-        }
-        disabled={salvando}
-      >
-        {planejadorMassaAberto
-          ? "Fechar receita"
-          : "Produzir massa"}
-      </Button>
-      <Button
-        type="button"
         variant="primary"
         leftIcon={<Plus size={18} />}
         onClick={abrirNovaProducao}
@@ -494,7 +375,7 @@ export default function ProducaoPage() {
     <AppLayout
       user={usuarioProducao}
       title="Produção"
-      subtitle="Organize o preparo e acompanhe o que está pronto."
+      subtitle="Receba massas do fornecedor e acompanhe as produções."
       headerActions={acoes}
     >
       <div className={styles.wrapper}>
@@ -512,13 +393,7 @@ export default function ProducaoPage() {
             {feedback}
           </Alert>
         )}
-        {planejadorMassaAberto && (
-          <MassProductionPlanner
-            onConfirm={
-              registrarProducaoMassa
-            }
-          />
-        )}
+        <RecebimentoMassa key={usuario?.id ?? "sem-sessao"} />
         <section
           className={styles.indicators}
           aria-label="Resumo das produções"
@@ -582,7 +457,7 @@ export default function ProducaoPage() {
               <p>
                 Inicie o preparo e marque
                 como concluído quando
-                terminar. Produções concluídas de semanas anteriores ficam disponíveis em Relatórios.
+                terminar. Produções concluídas de semanas anteriores ficam disponíveis em Relatórios. Os registros antigos de fabricação própria de massa foram preservados.
               </p>
             </div>
             <span
